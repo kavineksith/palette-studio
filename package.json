@@ -1,0 +1,55 @@
+{
+  "name": "palette-studio",
+  "version": "1.0.0",
+  "description": "Offline-first PWA color palette designer — SQLite-backed, fully air-gapped, GDPR/CCPA consent with anonymous mode, local image→palette extraction, runtime integrity self-check, WCAG-aware, no build step.",
+  "license": "MIT",
+  "author": "Palette Studio contributors",
+  "type": "module",
+  "homepage": "https://github.com/your-username/palette-studio",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/your-username/palette-studio.git"
+  },
+  "bugs": {
+    "url": "https://github.com/your-username/palette-studio/issues"
+  },
+  "keywords": [
+    "color-palette",
+    "design-system",
+    "pwa",
+    "offline-first",
+    "sqlite",
+    "wcag",
+    "accessibility",
+    "color-theory",
+    "contrast-checker",
+    "no-build",
+    "air-gapped",
+    "self-hosted",
+    "gdpr",
+    "ccpa",
+    "consent",
+    "privacy",
+    "image-to-palette",
+    "integrity"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "start": "npx --yes serve . -l 3000",
+    "dev": "npx --yes serve . -l 3000",
+    "test": "node --test tests/*.test.mjs && node tests/dbtest.mjs",
+    "test:unit": "node --test tests/*.test.mjs",
+    "test:db": "node tests/dbtest.mjs",
+    "test:browser": "python3 tests/browser/suggest-ui.test.py",
+    "test:browser:all": "for t in tests/browser/*.test.py; do python3 \"$$t\" || exit 1; done",
+    "test:offline": "python3 tests/browser/offline.test.py",
+    "test:consent": "python3 tests/browser/consent.test.py",
+    "test:image": "python3 tests/browser/image-integrity.test.py",
+    "gen:icons": "python3 scripts/gen_icons.py"
+  },
+  "devDependencies": {
+    "sql.js": "^1.10.2"
+  }
+}

@@ -1,0 +1,387 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#6366f1" />
+  <meta name="description" content="Professional offline color palette designer" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'self'" />
+  <title>Palette Studio</title>
+  <link rel="manifest" href="manifest.json" />
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml" />
+  <link rel="icon" href="icons/icon-192.png" />
+  <link rel="apple-touch-icon" href="icons/icon-192.png" />
+  <link rel="stylesheet" href="vendor/fonts/inter-jbmono.css" />
+  <link rel="stylesheet" href="vendor/font-awesome/css/all.min.css" />
+  <link rel="stylesheet" href="css/app.css" />
+  <script>
+    // Apply the saved theme before first paint (avoids a flash). When no saved preference exists,
+    // honor the OS preference via prefers-color-scheme instead of defaulting to dark. See audit T14.
+    (function () {
+      var m = document.cookie.match(/(?:^|;\s*)theme=(light|dark)/);
+      if (m) document.documentElement.dataset.theme = m[1];
+      else if (window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches)
+        document.documentElement.dataset.theme = 'light';
+    })();
+  </script>
+  <!-- Classic-script libraries (UMD globals), vendored locally for fully-air-gapped use. Order matters. -->
+  <script src="vendor/sql.js/sql-wasm.js" defer></script>
+  <script src="vendor/sortablejs/Sortable.min.js" defer></script>
+  <script src="vendor/html2canvas/html2canvas.min.js" defer></script>
+  <script type="module" src="js/app.js"></script>
+</head>
+<body>
+  <a href="#main" class="skip-link">Skip to main content</a>
+
+  <div id="fatal" class="fatal hidden" role="alert">
+    <strong>Palette Studio could not start.</strong>
+    <span data-msg></span>
+    <button type="button" class="btn-ghost" onclick="location.reload()">Retry</button>
+  </div>
+  <div id="stale-banner" class="stale-banner hidden" role="alert">
+    <strong>Data changed in another tab.</strong>
+    <span>Edits here can't be saved without overwriting that work — reload to sync.</span>
+    <button type="button" class="btn-ghost" onclick="location.reload()">Reload</button>
+  </div>
+  <div id="persist-fail-banner" class="stale-banner hidden" role="alert">
+    <strong>Storage is full or unavailable.</strong>
+    <span>Your recent edits may not have been saved. Export your work now to avoid losing it.</span>
+    <button type="button" class="btn-ghost" id="persist-fail-export">Export</button>
+    <button type="button" class="btn-ghost" onclick="location.reload()">Retry</button>
+  </div>
+
+  <header class="app-header">
+    <div class="row gap-3">
+      <button id="menu-toggle" class="btn-icon menu-toggle" aria-label="Toggle projects menu"><i class="fa-solid fa-bars"></i></button>
+      <div class="row gap-2">
+        <div class="logo-mark" aria-hidden="true"><i class="fa-solid fa-palette"></i></div>
+        <h1 class="app-title">Palette Studio</h1>
+      </div>
+    </div>
+
+    <div class="header-search">
+      <i class="fa-solid fa-search muted small" aria-hidden="true"></i>
+      <input id="global-search" type="search" role="combobox" aria-expanded="false" aria-controls="search-suggest" aria-autocomplete="list" autocomplete="off" placeholder="Search or create project…  (Ctrl+K)" aria-label="Search projects and palettes" />
+      <div id="search-suggest" class="suggest hidden" role="listbox"></div>
+    </div>
+
+    <div class="row gap-1">
+      <button id="btn-undo" class="btn-icon" title="Undo (Ctrl+Z)" aria-label="Undo" disabled><i class="fa-solid fa-rotate-left"></i></button>
+      <button id="btn-redo" class="btn-icon" title="Redo (Ctrl+Shift+Z)" aria-label="Redo" disabled><i class="fa-solid fa-rotate-right"></i></button>
+      <button id="btn-onboarding" class="btn-ghost" title="Design wizard"><i class="fa-solid fa-wand-magic-sparkles"></i><span class="hide-sm">Wizard</span></button>
+      <button id="btn-import" class="btn-ghost" title="Import JSON backup" aria-label="Import"><i class="fa-solid fa-file-import"></i></button>
+      <button id="btn-export" class="btn-primary" title="Export JSON backup"><i class="fa-solid fa-file-export"></i><span class="hide-sm">Export</span></button>
+      <button id="theme-toggle" class="btn-icon" aria-label="Toggle theme"><i class="fa-solid fa-moon"></i></button>
+    </div>
+  </header>
+
+  <div class="app-layout">
+    <aside id="sidebar" class="app-sidebar" aria-label="Projects">
+      <div class="sidebar-head">
+        <div class="row between mb-3">
+          <h2 class="eyebrow">Projects</h2>
+          <button id="btn-new-project" class="btn-icon-sm" title="New project" aria-label="New project"><i class="fa-solid fa-folder-plus"></i></button>
+        </div>
+        <input id="search-projects" type="search" placeholder="Filter projects…" class="input" aria-label="Filter projects" />
+        <div id="label-filter-bar" class="label-filter-bar mt-2"></div>
+      </div>
+      <nav id="project-tree" class="project-tree" aria-label="Projects"></nav>
+      <div class="sidebar-footer">
+        <div class="muted xs row gap-2"><i class="fa-solid fa-database" aria-hidden="true"></i><span id="db-status">Starting…</span></div>
+        <div class="muted xs row gap-2"><i class="fa-solid fa-floppy-disk" aria-hidden="true"></i><span id="backup-status">No backup yet</span></div>
+        <div class="sidebar-footer-privacy">
+          <span id="privacy-mode" class="privacy-mode" data-mode="ephemeral" role="status">Anonymous · cleared on close</span>
+          <button id="btn-privacy" class="btn-ghost btn-privacy" title="Privacy & data choices" aria-label="Privacy and data choices"><i class="fa-solid fa-shield-halved" aria-hidden="true"></i><span>Privacy</span></button>
+        </div>
+      </div>
+    </aside>
+
+    <main id="main" class="app-main">
+      <div id="empty-state" class="empty-state">
+        <div class="welcome">
+          <h2>Welcome to Palette Studio</h2>
+          <p class="muted">Design color palettes that work together, check their accessibility, and keep everything offline. Pick a way to begin.</p>
+          <div class="start-cards">
+            <button id="btn-welcome-suggest" class="start-card"><i class="fa-solid fa-lightbulb"></i><strong>Smart suggest</strong><span>Describe your brand, get ranked ideas.</span></button>
+            <button id="btn-welcome-wizard" class="start-card"><i class="fa-solid fa-wand-magic-sparkles"></i><strong>Design wizard</strong><span>Answer three questions, get a palette.</span></button>
+            <button id="btn-first-project" class="start-card"><i class="fa-solid fa-folder-plus"></i><strong>Blank project</strong><span>Start empty and build your own.</span></button>
+            <button id="btn-welcome-import" class="start-card"><i class="fa-solid fa-file-import"></i><strong>Import backup</strong><span>Restore a Palette Studio JSON file.</span></button>
+          </div>
+          <h3 class="welcome-sub">Or start from a template</h3>
+          <div id="template-grid" class="template-grid"></div>
+        </div>
+      </div>
+
+      <section id="workspace" class="hidden">
+        <div class="workspace-header">
+          <div>
+            <h2 class="row gap-2"><span id="workspace-title" class="truncate"></span>
+              <button id="btn-rename-project" class="btn-icon-sm" title="Rename project" aria-label="Rename project"><i class="fa-solid fa-pen"></i></button></h2>
+            <p id="workspace-subtitle" class="muted small"></p>
+          </div>
+        </div>
+
+        <div id="tips" class="tips hidden" role="note">
+          <i class="fa-solid fa-lightbulb"></i>
+          <span><b>Quick tips:</b> click a swatch to copy it · <kbd>Ctrl</kbd>+<kbd>K</kbd> search · <kbd>Ctrl</kbd>+<kbd>Z</kbd> undo · drag <i class="fa-solid fa-grip-vertical"></i> to reorder projects · try <b>60·30·10</b> and <b>Harmonize</b>.</span>
+          <button id="btn-dismiss-tips" class="btn-icon-sm" aria-label="Dismiss tips"><i class="fa-solid fa-xmark"></i></button>
+        </div>
+
+        <div class="palette-tabs-row">
+          <div id="palette-tabs" class="tabs" role="tablist" aria-label="Palettes"></div>
+          <div class="row gap-1">
+            <button id="btn-add-palette" class="btn-icon-sm" title="New palette" aria-label="New palette"><i class="fa-solid fa-plus"></i></button>
+            <button id="btn-rename-palette" class="btn-icon-sm" title="Rename palette" aria-label="Rename palette"><i class="fa-solid fa-pen"></i></button>
+            <button id="btn-duplicate-palette" class="btn-icon-sm" title="Duplicate palette" aria-label="Duplicate palette"><i class="fa-solid fa-clone"></i></button>
+            <button id="btn-delete-palette" class="btn-icon-sm danger" title="Delete palette" aria-label="Delete palette"><i class="fa-solid fa-trash"></i></button>
+          </div>
+        </div>
+
+        <div id="palette-strip" class="palette-strip" aria-hidden="true"></div>
+
+        <div class="toolbar">
+          <input id="add-hex" class="input hex-input" placeholder="#hex" maxlength="7" aria-label="Add color by hex" />
+          <button id="btn-add-color" class="btn-primary"><i class="fa-solid fa-plus"></i> Add Color</button>
+          <button id="btn-randomize" class="btn-ghost"><i class="fa-solid fa-shuffle"></i> Random</button>
+          <select id="harmony-scheme" class="input select-sm" aria-label="Harmony scheme">
+            <option value="analogous">Analogous</option><option value="complementary">Complementary</option>
+            <option value="triadic">Triadic</option><option value="tetradic">Tetradic</option>
+            <option value="split">Split-complementary</option><option value="monochrome">Monochrome</option>
+          </select>
+          <button id="btn-suggest" class="btn-ghost" title="Describe your brand and get ranked palette ideas"><i class="fa-solid fa-lightbulb"></i> Suggest</button>
+          <button id="btn-harmonize" class="btn-ghost" title="Build a full palette around your primary color"><i class="fa-solid fa-circle-nodes"></i> Harmonize</button>
+          <button id="btn-from-image" class="btn-ghost" title="Extract a palette from an image (processed in your browser, never uploaded)"><i class="fa-solid fa-image"></i> From image</button>
+          <button id="btn-rule-603010" class="btn-ghost" title="Reorder as dominant / secondary / accent"><i class="fa-solid fa-layer-group"></i> 60·30·10</button>
+          <button id="btn-gradient" class="btn-ghost"><i class="fa-solid fa-fill-drip"></i> Gradient</button>
+          <button id="btn-labels" class="btn-ghost"><i class="fa-solid fa-tags"></i> Labels</button>
+          <button id="btn-export-code" class="btn-ghost" title="Export as CSS, SCSS, Tailwind or JSON"><i class="fa-solid fa-code"></i> Code</button>
+          <button id="btn-export-png" class="btn-ghost"><i class="fa-solid fa-image"></i> PNG</button>
+        </div>
+
+        <div id="palette-label-chips" class="palette-label-chips"></div>
+        <div id="palette-grid" class="palette-grid" aria-label="Palette colors"></div>
+
+        <div class="format-bar">
+          <span class="muted xs">Copy as:</span>
+          <button data-format="hex" class="format-chip active">HEX</button>
+          <button data-format="rgb" class="format-chip">RGB</button>
+          <button data-format="rgba" class="format-chip">RGBA</button>
+          <button data-format="hsl" class="format-chip">HSL</button>
+          <button data-format="tailwind" class="format-chip">Tailwind</button>
+        </div>
+
+        <section id="balance-section" class="mt-8 hidden">
+          <h3 class="section-title"><i class="fa-solid fa-layer-group"></i> 60·30·10 Balance</h3>
+          <div id="balance-bar" class="balance-bar" aria-label="Proportion preview of the first three colors"></div>
+          <p class="muted xs mt-2">Preview of the first three colors as dominant, secondary and accent. Use the 60·30·10 button to reorder automatically.</p>
+        </section>
+
+        <section id="gradient-panel" class="mt-8 hidden">
+          <h3 class="section-title"><i class="fa-solid fa-fill-drip"></i> Gradient</h3>
+          <div id="gradient-preview" class="gradient-preview"></div>
+          <button id="btn-copy-gradient" class="btn-ghost mt-3"><i class="fa-solid fa-copy"></i> Copy CSS</button>
+        </section>
+
+        <section class="mt-8">
+          <div class="row between wrap gap-2 mb-3">
+            <h3 class="section-title" style="margin:0"><i class="fa-solid fa-eye"></i> Live Demo</h3>
+            <div class="seg" role="group" aria-label="Preview width">
+              <button type="button" class="seg-btn active" data-vp="100%"><i class="fa-solid fa-desktop"></i> Desktop</button>
+              <button type="button" class="seg-btn" data-vp="720px"><i class="fa-solid fa-tablet-screen-button"></i> Tablet</button>
+              <button type="button" class="seg-btn" data-vp="380px"><i class="fa-solid fa-mobile-screen"></i> Mobile</button>
+            </div>
+          </div>
+          <div id="demo-fix" class="tips hidden" role="note">
+            <i class="fa-solid fa-wand-magic-sparkles"></i>
+            <span id="demo-fix-msg"></span>
+            <button id="btn-fix-roles" type="button" class="btn-primary">Fix palette</button>
+          </div>
+          <div id="demo-roles" class="demo-roles" aria-label="Assign palette colors to demo roles"></div>
+          <div id="demo-frame" class="demo-frame">
+            <div id="demo-preview" class="demo-preview" aria-hidden="true">
+              <div class="demo-nav">
+                <span class="demo-logo"><i class="demo-mark"></i>Northwind</span>
+                <nav class="demo-links"><span>Product</span><span>Pricing</span><span>Docs</span></nav>
+                <button type="button" class="demo-btn demo-btn-primary demo-btn-sm">Sign up</button>
+              </div>
+              <div class="demo-body">
+                <div class="demo-hero">
+                  <span class="demo-badge">New · Version 2</span>
+                  <h4>Plan your week without the noise</h4>
+                  <p>One calm place for tasks, notes and deadlines. Check how your palette reads in a real layout.</p>
+                  <div class="demo-actions">
+                    <button type="button" class="demo-btn demo-btn-primary">Start free</button>
+                    <button type="button" class="demo-btn demo-btn-secondary">See how it works</button>
+                  </div>
+                </div>
+                <div class="demo-cards">
+                  <div class="demo-card"><span class="demo-icon"></span><b>Focus mode</b><p>Hide everything except today.</p></div>
+                  <div class="demo-card"><span class="demo-icon alt"></span><b>Smart reminders</b><p>Nudges that respect your time.</p></div>
+                  <div class="demo-card"><span class="demo-icon"></span><b>Shared boards</b><p>Plan together, stay in sync.</p></div>
+                </div>
+                <div class="demo-form">
+                  <input class="demo-input" placeholder="you@company.com" aria-label="Email (demo only)" />
+                  <button type="button" class="demo-btn demo-btn-accent">Get updates</button>
+                </div>
+                <div class="demo-notice"><i class="fa-solid fa-circle-info"></i> Accent color is used sparingly — about 10% of the screen.</div>
+                <p class="demo-foot">© Northwind · demo preview</p>
+              </div>
+            </div>
+          </div>
+          <div id="demo-checks" class="demo-checks" aria-label="Contrast checks for this layout"></div>
+          <div class="effects-bar mt-3">
+            <label class="effect-toggle"><input type="checkbox" id="fx-blur" /> Blur</label>
+            <label class="effect-toggle"><input type="checkbox" id="fx-neon" /> Neon</label>
+            <label class="effect-toggle"><input type="checkbox" id="fx-flash" /> Flash</label>
+            <label class="effect-toggle">Opacity <input type="range" id="fx-opacity" min="10" max="100" value="100" /></label>
+          </div>
+        </section>
+
+        <section class="mt-8">
+          <h3 class="section-title"><i class="fa-solid fa-low-vision"></i> Color Vision Preview</h3>
+          <div class="row gap-2 mb-3">
+            <select id="cvd-type" class="input select-sm" aria-label="Color vision type">
+              <option value="protan">Protanopia (red-blind)</option><option value="deutan">Deuteranopia (green-blind)</option>
+              <option value="tritan">Tritanopia (blue-blind)</option><option value="achroma">Achromatopsia (no color)</option>
+            </select>
+          </div>
+          <div class="cvd-row"><span class="xs muted">Original</span><div id="cvd-original" class="palette-strip slim"></div></div>
+          <div class="cvd-row"><span class="xs muted">Simulated</span><div id="cvd-sim" class="palette-strip slim"></div></div>
+          <p id="cvd-warn" class="xs muted mt-2"></p>
+        </section>
+
+        <section class="mt-8">
+          <h3 class="section-title"><i class="fa-solid fa-scale-balanced"></i> Accessibility &amp; Analysis</h3>
+          <div id="analysis-panel" class="analysis-panel"></div>
+        </section>
+      </section>
+    </main>
+  </div>
+
+  <dialog id="onboarding-modal" class="modal" aria-labelledby="onboarding-title">
+    <form method="dialog" class="modal-card" id="wizard-form">
+      <div class="modal-header"><h3 id="onboarding-title">Design Wizard</h3>
+        <button type="button" class="btn-icon" data-close aria-label="Close"><i class="fa-solid fa-xmark"></i></button></div>
+      <div class="modal-body stack">
+        <div><label class="label" for="w-industry">Industry</label>
+          <select id="w-industry" class="input" name="industry"><option>Technology</option><option>Finance</option><option>Healthcare</option><option>Education</option><option>E-commerce</option><option>Food &amp; Beverage</option><option>Creative / Agency</option><option>Real Estate</option></select></div>
+        <div><label class="label" for="w-mood">Mood</label>
+          <select id="w-mood" class="input" name="mood"><option>Modern &amp; Minimal</option><option>Bold &amp; Energetic</option><option>Warm &amp; Friendly</option><option>Elegant &amp; Luxurious</option><option>Natural &amp; Calm</option></select></div>
+        <div><label class="label" for="w-brand">Brand colors (optional)</label>
+          <input id="w-brand" class="input" type="text" name="brand" maxlength="120" placeholder="#6366f1, #f97316" /></div>
+        <div><label class="label" for="w-a11y">Accessibility priority</label>
+          <select id="w-a11y" class="input" name="a11y"><option value="AA">WCAG AA</option><option value="AAA">WCAG AAA</option><option value="none">None</option></select></div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn-ghost" data-close>Cancel</button>
+        <button type="submit" class="btn-primary"><i class="fa-solid fa-wand-magic-sparkles"></i> Generate</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="gradient-modal" class="modal" aria-labelledby="gradient-title">
+    <form method="dialog" class="modal-card" id="gradient-form">
+      <div class="modal-header"><h3 id="gradient-title">Gradient Builder</h3>
+        <button type="button" class="btn-icon" data-close aria-label="Close"><i class="fa-solid fa-xmark"></i></button></div>
+      <div class="modal-body stack">
+        <div><label class="label" for="gradient-type">Type</label>
+          <select class="input" id="gradient-type"><option value="linear">Linear</option><option value="radial">Radial</option></select></div>
+        <div id="angle-wrap"><label class="label" for="gradient-angle">Angle: <span id="angle-val">135°</span></label>
+          <input type="range" class="full" id="gradient-angle" min="0" max="360" value="135" /></div>
+        <div>
+          <label class="label">Stops</label>
+          <div id="gradient-stops" class="stack-sm"></div>
+          <div class="row gap-2 mt-2">
+            <button type="button" class="btn-ghost" id="btn-add-stop"><i class="fa-solid fa-plus"></i> Add stop</button>
+            <button type="button" class="btn-ghost" id="btn-stops-from-palette"><i class="fa-solid fa-palette"></i> From palette</button>
+          </div>
+        </div>
+        <div class="preview-box" id="gradient-modal-preview"></div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn-ghost" data-close>Cancel</button>
+        <button type="button" class="btn-ghost" id="btn-clear-gradient">Remove</button>
+        <button type="submit" class="btn-primary">Save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="labels-modal" class="modal" aria-labelledby="labels-title">
+    <div class="modal-card">
+      <div class="modal-header"><h3 id="labels-title">Labels</h3>
+        <button type="button" class="btn-icon" data-close aria-label="Close"><i class="fa-solid fa-xmark"></i></button></div>
+      <div class="modal-body stack">
+        <div class="row gap-2">
+          <input class="input grow" id="new-label-name" placeholder="New label name" maxlength="60" aria-label="New label name" />
+          <input type="color" class="picker lg" id="new-label-color" value="#6366f1" aria-label="Label color" />
+          <button type="button" class="btn-primary" id="btn-create-label" aria-label="Create label"><i class="fa-solid fa-plus"></i></button>
+        </div>
+        <div id="labels-list" class="stack-sm"></div>
+      </div>
+      <div class="modal-footer"><button type="button" class="btn-ghost" data-close>Close</button></div>
+    </div>
+  </dialog>
+
+  <dialog id="suggest-modal" class="modal" aria-labelledby="suggest-title">
+    <div class="modal-card xl">
+      <div class="modal-header">
+        <h3 id="suggest-title"><i class="fa-solid fa-lightbulb"></i> Smart palette suggestions</h3>
+        <button type="button" class="btn-icon" data-close aria-label="Close"><i class="fa-solid fa-xmark"></i></button>
+      </div>
+      <div class="modal-body stack">
+        <div>
+          <label class="label" for="sg-query">Describe your brand, mood or style</label>
+          <textarea id="sg-query" class="input" rows="2" maxlength="500" placeholder="e.g. calm fintech for seniors, not too bright" autocomplete="off" spellcheck="false"></textarea>
+          <div id="sg-examples" class="sg-row mt-2" aria-label="Examples"></div>
+        </div>
+        <div id="sg-understood" class="sg-row" aria-label="What was understood"></div>
+        <div class="sg-controls">
+          <label class="sg-field"><span class="xs muted">Contrast</span>
+            <select id="sg-contrast" class="input select-sm"><option value="any">Any</option><option value="AA">WCAG AA</option><option value="AAA">WCAG AAA</option></select></label>
+          <label class="sg-field"><span class="xs muted">Mode</span>
+            <select id="sg-mode" class="input select-sm"><option value="any">Any</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
+          <label class="sg-field"><span class="xs muted">Temperature</span>
+            <select id="sg-temp" class="input select-sm"><option value="any">Any</option><option value="warm">Warm</option><option value="cool">Cool</option><option value="neutral">Neutral</option></select></label>
+          <label class="sg-field sg-check"><input type="checkbox" id="sg-cvd" /> <span>Color-blind safe</span></label>
+          <div class="sg-field"><span class="xs muted">Brand color (optional)</span>
+            <span class="row gap-1">
+              <input type="color" id="sg-brand-pick" class="picker" value="#6366f1" aria-label="Pick brand color" />
+              <input id="sg-brand" class="input hex-input" placeholder="#hex" maxlength="7" aria-label="Brand color hex" />
+              <button type="button" id="sg-brand-clear" class="btn-icon-sm" aria-label="Clear brand color" title="Clear"><i class="fa-solid fa-xmark"></i></button>
+            </span></div>
+          <button type="button" id="sg-reset" class="btn-ghost sg-reset"><i class="fa-solid fa-rotate-left"></i> Reset</button>
+        </div>
+        <div id="sg-notes" class="sg-notes" role="status"></div>
+        <div id="sg-results" class="sg-results"></div>
+        <div class="row between"><span id="sg-page" class="xs muted"></span>
+          <button type="button" id="sg-more" class="btn-ghost">More ideas</button></div>
+      </div>
+      <div class="modal-footer"><span class="xs muted grow">Runs fully offline · same input always gives the same ideas</span>
+        <button type="button" class="btn-ghost" data-close>Close</button></div>
+    </div>
+  </dialog>
+
+  <dialog id="code-modal" class="modal" aria-labelledby="code-title">
+    <div class="modal-card wide">
+      <div class="modal-header"><h3 id="code-title">Export code</h3>
+        <button type="button" class="btn-icon" data-close aria-label="Close"><i class="fa-solid fa-xmark"></i></button></div>
+      <div class="modal-body stack">
+        <div class="row gap-2 wrap">
+          <button type="button" class="format-chip active" data-code="css">CSS variables</button>
+          <button type="button" class="format-chip" data-code="scss">SCSS</button>
+          <button type="button" class="format-chip" data-code="tailwind">Tailwind config</button>
+          <button type="button" class="format-chip" data-code="json">JSON</button>
+        </div>
+        <pre id="code-output" class="code code-big" tabindex="0"></pre>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn-ghost" id="btn-code-download"><i class="fa-solid fa-download"></i> Download</button>
+        <button type="button" class="btn-primary" id="btn-code-copy"><i class="fa-solid fa-copy"></i> Copy</button>
+      </div>
+    </div>
+  </dialog>
+
+  <input type="file" id="import-file" accept=".json,application/json" hidden />
+  <input type="file" id="image-file" accept="image/*" hidden />
+</body>
+</html>
